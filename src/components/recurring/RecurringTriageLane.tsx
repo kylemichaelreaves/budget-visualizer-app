@@ -1,9 +1,6 @@
 import { createMemo, For, Show } from 'solid-js'
-import { useMutation, useQueryClient } from '@tanstack/solid-query'
-import { updateRecurringSeries } from '@api/recurring/updateRecurringSeries'
-import mutateMemo from '@api/hooks/memos/mutateMemo'
+import mutateRecurringSeries from '@api/hooks/recurring/mutateRecurringSeries'
 import { extractApiErrorMessage } from '@api/extractApiErrorMessage'
-import { queryKeys } from '@api/queryKeys'
 import {
   CheckCircleIcon,
   TrendingDownIcon,
@@ -119,41 +116,29 @@ function reasonFor(s: RecurringSeries, state: LaneState): string {
 }
 
 function TriageCard(props: { series: RecurringSeries; state: LaneState }) {
-  const queryClient = useQueryClient()
   const style = () => STATE_STYLES[props.state]
 
-  // Dismiss writes only the user's decision about the detection, never a detected fact.
-  const dismiss = useMutation(() => ({
-    mutationFn: () => updateRecurringSeries(props.series.id, true),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.recurring.all }),
-  }))
-
-  // Accepting a conflict corrects the user's own label, so it writes the memo through the
-  // existing memo mutation, which invalidates the memo keys and `recurring.all`.
-  const memo = mutateMemo()
+  // One mutation for both decisions: a card can only be making one at a time. Accepting is a
+  // series decision too. The server marks every memo behind the series recurring at its cadence,
+  // which matters because a series spans many memos (each purchase has its own since April 2026)
+  // and `memoId` is only the memo of its first charge.
+  const decide = mutateRecurringSeries()
 
   const memoName = () => props.series.memoName?.trim() ?? ''
   const cadenceConflict = () => hasCadenceConflict(props.series)
-  const busy = () => dismiss.isPending || memo.isPending
-  const error = () => (dismiss.isError ? dismiss.error : memo.isError ? memo.error : null)
+  const busy = () => decide.isPending
+  const error = () => (decide.isError ? decide.error : null)
 
   const acceptLabel = () => (cadenceConflict() ? `Set ${props.series.cadence}` : 'Mark recurring')
   const keepLabel = () => (cadenceConflict() ? `Keep ${props.series.memoFrequency}` : 'Keep not recurring')
 
+  // The error renders from the mutation's state, so the rejection handlers only keep a failed
+  // write from becoming an unhandled rejection.
   const accept = () => {
-    // `updateMemo` refuses a nameless memo; the button is disabled, this keeps the guard honest.
-    if (!memoName()) return
-    dismiss.reset()
-    void memo.mutate({
-      id: props.series.memoId,
-      name: props.series.memoName as string,
-      recurring: true,
-      frequency: props.series.cadence,
-    })
+    void decide.mutate({ id: props.series.id, decision: { accepted: true } }).catch(() => {})
   }
   const dismissSeries = () => {
-    memo.reset()
-    void dismiss.mutate()
+    void decide.mutate({ id: props.series.id, decision: { dismissed: true } }).catch(() => {})
   }
 
   return (
@@ -196,22 +181,6 @@ function TriageCard(props: { series: RecurringSeries; state: LaneState }) {
           </p>
         </Show>
 
-        <Show when={props.state === 'conflict'}>
-          <Show when={!memoName()}>
-            <p class="text-muted-foreground m-0 text-xs" data-testid="recurring-triage-needs-name">
-              This memo has no name, so it cannot be updated here.{' '}
-              <a
-                href={`/budget-visualizer/memos/${props.series.memoId}/edit`}
-                class="text-primary underline underline-offset-2"
-                data-testid="recurring-triage-name-link"
-              >
-                Name it on its memo page
-              </a>{' '}
-              first.
-            </p>
-          </Show>
-        </Show>
-
         <Show when={error()}>
           {(err) => (
             <p class="text-negative m-0 text-sm" role="alert">
@@ -229,7 +198,7 @@ function TriageCard(props: { series: RecurringSeries; state: LaneState }) {
               </Button>
             }
           >
-            <Button type="button" size="sm" disabled={busy() || !memoName()} onClick={accept}>
+            <Button type="button" size="sm" disabled={busy()} onClick={accept}>
               {acceptLabel()}
             </Button>
             {/* Keeping the memo as it is leaves nothing to write, so it sets the detection aside. */}

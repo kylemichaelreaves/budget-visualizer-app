@@ -141,6 +141,7 @@ export const mutationKeys = {
   mutateMemo: ['mutate-memo'] as const,
   mutateBudgetCategory: ['mutate-budget-category'] as const,
   refreshRecurring: ['refresh-recurring'] as const,
+  updateRecurringSeries: ['update-recurring-series'] as const,
   createUser: ['create-user'] as const,
   createManualAccount: ['create-manual-account'] as const,
   putManualBalances: ['put-manual-balances'] as const,

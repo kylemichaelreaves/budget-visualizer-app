@@ -181,6 +181,46 @@ describe('triageState', () => {
     })
   })
 
+  describe('accepted', () => {
+    const ACCEPTED = '2026-10-19T08:30:00.000Z'
+
+    it('settles a recurring-flag conflict once the series is accepted', () => {
+      expect(triageState(makeSeries({ memoRecurring: false, acceptedAt: ACCEPTED }), TODAY)).toBeNull()
+    })
+
+    it('settles a cadence conflict once the series is accepted', () => {
+      const s = makeSeries({ cadence: 'monthly', memoFrequency: 'yearly', acceptedAt: ACCEPTED })
+      expect(triageState(s, TODAY)).toBeNull()
+    })
+
+    it('reads a missing acceptedAt (an API that predates it) as not accepted', () => {
+      const legacy = makeSeries({ memoRecurring: false, acceptedAt: undefined as unknown as null })
+      expect(triageState(legacy, TODAY)).toBe('conflict')
+    })
+
+    it('still surfaces price steps, lateness and stopping on an accepted series', () => {
+      const accepted = { acceptedAt: ACCEPTED, memoRecurring: false }
+      const up = makeSeries({
+        ...accepted,
+        amountHistory: [
+          { date: '2026-09-15', amount: 10 },
+          { date: '2026-10-15', amount: 12 },
+        ],
+      })
+      expect(triageState(up, TODAY)).toBe('price-up')
+      expect(triageState(makeSeries({ ...accepted, status: 'overdue' }), TODAY)).toBe('late')
+      expect(triageState(stoppedWeekly('2026-09-22', accepted), '2026-10-20')).toBe('stopped')
+    })
+
+    it('counts an accepted series as needing review only for a non-conflict reason', () => {
+      const list = [
+        makeSeries({ memoRecurring: false, acceptedAt: ACCEPTED }),
+        makeSeries({ status: 'overdue', acceptedAt: ACCEPTED }),
+      ]
+      expect(needsReviewCount(list, TODAY)).toBe(1)
+    })
+  })
+
   describe('stopped', () => {
     // Weekly: crosses into stopped at nextExpected + 14 days; recent through nextExpected + 28 days.
     it('returns stopped on the day the series is still within two cadences of crossing', () => {

@@ -150,7 +150,17 @@ export function hasCadenceConflict(s: RecurringSeries): boolean {
   return memo !== s.cadence
 }
 
+const isAccepted = (s: RecurringSeries): boolean => s.acceptedAt !== null && s.acceptedAt !== undefined
+
+/**
+ * A conflict is a disagreement between the detection and the user's own memo label. Once the user
+ * has accepted the detection, it is settled, whatever the memo columns say. They are read from the
+ * series' first-charge memo only, and per-purchase memos that arrive after acceptance start
+ * unmarked, so they can disagree again without the user having changed their mind. A missing
+ * `acceptedAt` (an API that predates the column) reads as not accepted.
+ */
 function hasConflict(s: RecurringSeries): boolean {
+  if (isAccepted(s)) return false
   // Recurring-flag conflict: detected, yet the user said it is not recurring. Strict
   // `=== false` so a missing value on a legacy row is not read as an assertion.
   if (s.memoRecurring === false) return true
@@ -182,6 +192,10 @@ function isRecentlyStopped(s: RecurringSeries, today: string): boolean {
  *
  * Precedence: dismissed (never) > stopped > price step > late > conflict. A stopped series
  * is either in the lane as `stopped` or, once older than the window, out of it entirely.
+ *
+ * Acceptance (`acceptedAt`) suppresses `conflict` only. Price steps, lateness and stopping are
+ * news about the charges themselves, which accepting the series as recurring does not answer, so
+ * an accepted series still surfaces them. Dismissal, by contrast, silences everything.
  */
 export function triageState(s: RecurringSeries, today: string): TriageState {
   if (isDismissed(s)) return null

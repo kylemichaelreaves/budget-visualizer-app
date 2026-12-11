@@ -4,16 +4,16 @@ import MemoryRouterShell from '@mocks/MemoryRouterShell'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@api/queryKeys'
-import type { Memo, MemoUpdateInput, RecurringSeries } from '@types'
+import type { Memo, MemoUpdateInput, RecurringSeries, RecurringSeriesDecision } from '@types'
 import { expectNoLiteralColours } from '../setup/expectNoLiteralColours'
 import { makeRecurringSeries as makeSeries } from '../setup/makeRecurringSeries'
 
 const monthlyAmountSpy = vi.hoisted(() => vi.fn<(s: RecurringSeries) => number>())
-const updateSeriesMock = vi.fn<(id: number, dismissed: boolean) => Promise<RecurringSeries>>()
+const updateSeriesMock = vi.fn<(id: number, decision: RecurringSeriesDecision) => Promise<RecurringSeries>>()
 const updateMemoMock = vi.fn<(memo: MemoUpdateInput) => Promise<Memo>>()
 
 vi.mock('@api/recurring/updateRecurringSeries', () => ({
-  updateRecurringSeries: (id: number, dismissed: boolean) => updateSeriesMock(id, dismissed),
+  updateRecurringSeries: (id: number, decision: RecurringSeriesDecision) => updateSeriesMock(id, decision),
 }))
 vi.mock('@api/memos/updateMemo', () => ({
   updateMemo: (memo: MemoUpdateInput) => updateMemoMock(memo),
@@ -75,7 +75,6 @@ function renderLane(series: RecurringSeries[], today = TODAY) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
-  // A router is part of the real app; the nameless-memo hint links to the memo's page.
   const view = render(() => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouterShell>
@@ -357,7 +356,7 @@ describe('RecurringTriageLane', () => {
       const s = priceUp()
       const { invalidate } = renderLane([s])
       fireEvent.click(within(card(s)).getByRole('button', { name: /dismiss/i }))
-      await waitFor(() => expect(updateSeriesMock).toHaveBeenCalledWith(s.id, true))
+      await waitFor(() => expect(updateSeriesMock).toHaveBeenCalledWith(s.id, { dismissed: true }))
       expect(updateMemoMock).not.toHaveBeenCalled()
       await waitFor(() =>
         expect(invalidate).toHaveBeenCalledWith(
@@ -402,45 +401,42 @@ describe('RecurringTriageLane', () => {
       expect(within(card(s)).getByRole('button', { name: 'Keep not recurring' })).toBeInTheDocument()
     })
 
-    it('writes the memo through the existing memo mutation, never a recurring endpoint', async () => {
+    it('accepts the series, never writing the first-charge memo from the client', async () => {
+      // The server marks every memo behind the series; `memoId` is only the first charge's.
       const s = cadenceConflict({ memoId: 77, memoName: 'Insurance' })
       const { invalidate } = renderLane([s])
       fireEvent.click(within(card(s)).getByRole('button', { name: 'Set monthly' }))
 
-      await waitFor(() => expect(updateMemoMock).toHaveBeenCalledTimes(1))
-      expect(updateMemoMock).toHaveBeenCalledWith({
-        id: 77,
-        name: 'Insurance',
-        recurring: true,
-        frequency: 'monthly',
-      })
-      expect(updateSeriesMock).not.toHaveBeenCalled()
+      await waitFor(() => expect(updateSeriesMock).toHaveBeenCalledTimes(1))
+      expect(updateSeriesMock).toHaveBeenCalledWith(s.id, { accepted: true })
+      expect(updateMemoMock).not.toHaveBeenCalled()
+      // Memos changed server-side, so the memo scope is stale as well as the recurring list.
       await waitFor(() => {
         const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey)
         expect(keys).toContainEqual(queryKeys.recurring.all)
-        expect(keys).toContainEqual(queryKeys.memos.all)
+        expect(keys).toContainEqual(queryKeys.memo.all)
       })
     })
 
-    it('marks the memo recurring at the detected cadence when only the flag disagrees', async () => {
-      const s = flagConflict({ memoId: 88, memoName: 'Rent', cadence: 'monthly', memoFrequency: 'monthly' })
+    it('accepts the series when only the recurring flag disagrees', async () => {
+      const s = flagConflict({ memoId: 88, memoName: 'Rent' })
       renderLane([s])
       fireEvent.click(within(card(s)).getByRole('button', { name: 'Mark recurring' }))
-      await waitFor(() =>
-        expect(updateMemoMock).toHaveBeenCalledWith({
-          id: 88,
-          name: 'Rent',
-          recurring: true,
-          frequency: 'monthly',
-        }),
-      )
+      await waitFor(() => expect(updateSeriesMock).toHaveBeenCalledWith(s.id, { accepted: true }))
+      expect(updateMemoMock).not.toHaveBeenCalled()
+    })
+
+    it('no longer shows a series once it is accepted, even if its memo still disagrees', () => {
+      const s = flagConflict({ acceptedAt: '2026-10-19T08:30:00.000Z' })
+      renderLane([s])
+      expect(screen.queryByTestId(`recurring-triage-card-${s.id}`)).toBeNull()
     })
 
     it('treats Keep as a dismissal: the memo is untouched, the detection is set aside', async () => {
       const s = cadenceConflict()
       const { invalidate } = renderLane([s])
       fireEvent.click(within(card(s)).getByRole('button', { name: 'Keep yearly' }))
-      await waitFor(() => expect(updateSeriesMock).toHaveBeenCalledWith(s.id, true))
+      await waitFor(() => expect(updateSeriesMock).toHaveBeenCalledWith(s.id, { dismissed: true }))
       expect(updateMemoMock).not.toHaveBeenCalled()
       await waitFor(() =>
         expect(invalidate).toHaveBeenCalledWith(
@@ -449,14 +445,14 @@ describe('RecurringTriageLane', () => {
       )
     })
 
-    it('cannot write a memo that has no name, and says why', () => {
+    it('can accept a series whose memo has no name', async () => {
+      // Naming was an updateMemo precondition; the series PATCH has none.
       const s = cadenceConflict({ memoName: null })
       renderLane([s])
       const accept = within(card(s)).getByRole('button', { name: 'Set monthly' })
-      expect(accept).toBeDisabled()
-      expect(within(card(s)).getByTestId('recurring-triage-needs-name')).toBeInTheDocument()
+      expect(accept).not.toBeDisabled()
       fireEvent.click(accept)
-      expect(updateMemoMock).not.toHaveBeenCalled()
+      await waitFor(() => expect(updateSeriesMock).toHaveBeenCalledWith(s.id, { accepted: true }))
     })
 
     it('says what Keep does and does not change', () => {
@@ -473,21 +469,15 @@ describe('RecurringTriageLane', () => {
       expect(within(card(s)).queryByTestId('recurring-triage-keep-hint')).toBeNull()
     })
 
-    it('links a nameless memo to its memo page', () => {
-      const s = cadenceConflict({ memoName: null, memoId: 321 })
-      renderLane([s])
-      expect(within(card(s)).getByTestId('recurring-triage-name-link')).toHaveAttribute(
-        'href',
-        '/budget-visualizer/memos/321/edit',
-      )
-    })
-
-    it('reports a failed memo write', async () => {
-      updateMemoMock.mockRejectedValueOnce(new Error('memo boom'))
+    it('reports a failed accept and lets the user retry', async () => {
+      updateSeriesMock.mockRejectedValueOnce(new Error('accept boom'))
       const s = cadenceConflict()
-      renderLane([s])
-      fireEvent.click(within(card(s)).getByRole('button', { name: 'Set monthly' }))
-      expect(await within(card(s)).findByRole('alert')).toHaveTextContent('memo boom')
+      const { invalidate } = renderLane([s])
+      const accept = within(card(s)).getByRole('button', { name: 'Set monthly' })
+      fireEvent.click(accept)
+      expect(await within(card(s)).findByRole('alert')).toHaveTextContent('accept boom')
+      expect(accept).not.toBeDisabled()
+      expect(invalidate).not.toHaveBeenCalled()
     })
   })
 })
@@ -517,9 +507,9 @@ describe('RecurringTriageLane while a write is in flight', () => {
     pending.resolve({} as RecurringSeries)
   })
 
-  it('disables both conflict buttons while the memo write is pending', async () => {
-    const pending = deferred<Memo>()
-    updateMemoMock.mockReturnValue(pending.promise)
+  it('disables both conflict buttons while the accept is pending', async () => {
+    const pending = deferred<RecurringSeries>()
+    updateSeriesMock.mockReturnValue(pending.promise)
     const s = cadenceConflict()
     renderLane([s])
     const accept = within(card(s)).getByRole('button', { name: 'Set monthly' })
@@ -531,9 +521,10 @@ describe('RecurringTriageLane while a write is in flight', () => {
     fireEvent.click(accept)
     fireEvent.click(keep)
 
-    expect(updateMemoMock).toHaveBeenCalledTimes(1)
-    expect(updateSeriesMock).not.toHaveBeenCalled()
-    pending.resolve({} as Memo)
+    expect(updateSeriesMock).toHaveBeenCalledTimes(1)
+    expect(updateSeriesMock).toHaveBeenCalledWith(s.id, { accepted: true })
+    expect(updateMemoMock).not.toHaveBeenCalled()
+    pending.resolve({} as RecurringSeries)
   })
 
   it('disables both conflict buttons while Keep is pending', async () => {

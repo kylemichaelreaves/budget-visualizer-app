@@ -77,6 +77,7 @@ interface SeriesSpec {
   confidence: number
   status?: RecurringSeries['status']
   dismissedAt?: string | null
+  acceptedAt?: string | null
   memoRecurring?: boolean
   memoFrequency?: RecurringSeries['memoFrequency']
 }
@@ -123,6 +124,7 @@ function build(spec: SeriesSpec, detectedAt: string): RecurringSeries {
     budgetCategory: spec.budgetCategory,
     status: spec.status ?? 'active',
     dismissedAt: spec.dismissedAt ?? null,
+    acceptedAt: spec.acceptedAt ?? null,
     detectedAt,
     memoRecurring: spec.memoRecurring ?? true,
     memoFrequency: spec.memoFrequency === undefined ? cadence : spec.memoFrequency,
