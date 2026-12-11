@@ -9,7 +9,6 @@ const meta = {
   parameters: {
     layout: 'padded',
   },
-  // The nameless conflict card renders a router link.
   decorators: [withRecurringRouter],
   args: {
     today: FIXTURE_TODAY,
@@ -47,7 +46,7 @@ export const ConflictCadence: Story = { args: { series: [fixture.conflictCadence
 /** Detected as recurring, memo marked not recurring: "Mark recurring" / "Keep not recurring". */
 export const ConflictNotRecurring: Story = { args: { series: [fixture.conflictNotRecurring] } }
 
-/** The memo has no name, so the accept button is disabled and a link explains why. */
+/** The memo has no name: the card falls back to "Unnamed memo", and can still be accepted. */
 export const ConflictWithoutName: Story = { args: { series: [fixture.conflictNoName] } }
 
 export const Stopped: Story = { args: { series: [fixture.stopped] } }

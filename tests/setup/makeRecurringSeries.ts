@@ -30,6 +30,7 @@ export function makeRecurringSeries(overrides: Partial<RecurringSeries> = {}): R
     budgetCategory: 'Entertainment',
     status: 'active',
     dismissedAt: null,
+    acceptedAt: null,
     detectedAt: '2026-10-19T03:00:00.000Z',
     memoRecurring: true,
     memoFrequency: 'monthly',

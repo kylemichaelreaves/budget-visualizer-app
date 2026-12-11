@@ -301,6 +301,12 @@ export interface RecurringSeries {
   status: RecurringStatus
   /** ISO-8601 instant; null when not dismissed. */
   dismissedAt: string | null
+  /**
+   * ISO-8601 instant the user accepted the detection ("Mark recurring" / "Set <cadence>"); null
+   * otherwise. Accepting and dismissing are exclusive: setting one clears the other. Rescans never
+   * touch it, so it outlives the per-purchase memos that arrive after acceptance.
+   */
+  acceptedAt: string | null
   /** ISO-8601 instant of the last detection run for this row. */
   detectedAt: string
   /** The memo's manual `recurring` flag (compare against the detected cadence for conflicts). */
@@ -308,6 +314,12 @@ export interface RecurringSeries {
   /** The memo's manual frequency; null when unset. */
   memoFrequency: Frequency | null
 }
+
+/**
+ * Body of PATCH `/recurring/{id}`: exactly one decision. `{ accepted: true }` also marks every memo
+ * behind the series recurring at its cadence, server-side.
+ */
+export type RecurringSeriesDecision = { dismissed: boolean } | { accepted: boolean }
 
 /** Query params for GET `/recurring`. `minConfidence` is a fraction in 0..1, not a percentage. */
 export interface RecurringFilters {

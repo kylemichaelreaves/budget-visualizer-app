@@ -11,8 +11,8 @@ export interface RecurringHandlerOptions {
 const clone = (rows: RecurringSeries[]): RecurringSeries[] => rows.map((row) => ({ ...row }))
 
 /**
- * MSW handlers for the recurring page in Storybook: list, dismiss (PATCH), rescan, and the memo
- * write behind a conflict card's accept button. They keep the rows in memory, so dismissing or
+ * MSW handlers for the recurring page in Storybook: list, dismiss / accept (PATCH), rescan, and
+ * the memo write the memo pages use. They keep the rows in memory, so dismissing or
  * accepting changes what the next refetch returns. `reset` restores the seed rows; stories call it
  * from a loader so every visit starts from the same data.
  *
@@ -53,10 +53,26 @@ export function createRecurringHandlers(seed: RecurringSeries[], options: Recurr
     ),
     ...paths('/recurring/:id').map((path) =>
       http.patch(path, async ({ params, request }) => {
-        const body = (await request.json()) as { dismissed: boolean }
+        // Mirrors the backend: exactly one decision; setting one clears the other; accepting
+        // marks the series' memos recurring at its cadence.
+        const body = (await request.json()) as { dismissed?: boolean; accepted?: boolean }
         const row = rows.find((r) => String(r.id) === params.id)
         if (!row) return HttpResponse.json({ message: 'Series not found' }, { status: 404 })
-        row.dismissedAt = body.dismissed ? new Date().toISOString() : null
+        if ((body.dismissed === undefined) === (body.accepted === undefined)) {
+          return HttpResponse.json({ message: 'Send exactly one of dismissed or accepted' }, { status: 400 })
+        }
+        const now = new Date().toISOString()
+        if (body.dismissed !== undefined) {
+          row.dismissedAt = body.dismissed ? now : null
+          if (body.dismissed) row.acceptedAt = null
+        } else {
+          row.acceptedAt = body.accepted ? now : null
+          if (body.accepted) {
+            row.dismissedAt = null
+            row.memoRecurring = true
+            row.memoFrequency = row.cadence
+          }
+        }
         return HttpResponse.json(row)
       }),
     ),
